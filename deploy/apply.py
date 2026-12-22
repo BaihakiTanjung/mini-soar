@@ -3,12 +3,17 @@ sys.path.insert(0, "/workspace/rag-kb")
 import k
 
 NS = "hermes"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# repo root: in a worktree .env still lives in the primary tree, so resolve it
+# via the gitdir rather than assuming $PWD is the checkout root.
+ROOT = os.path.dirname(HERE)
 # pin the SHA so a redeploy necessarily pulls a different tarball (the .ref marker
 # compares against this exact string). Bump it after every push.
 APP_REF = sys.argv[1] if len(sys.argv) > 1 else "70854741cdb7"
 
 env = {}
-for line in open("/workspace/mini-soar/.env"):
+ENV_FILE = os.path.join(ROOT, ".env") if os.path.exists(os.path.join(ROOT, ".env")) else "/workspace/mini-soar/.env"
+for line in open(ENV_FILE):
     line = line.strip()
     if not line or line.startswith("#"): continue
     key, _, val = line.partition("=")
@@ -24,10 +29,11 @@ else:
         fh.write(SOAR_PW)
     os.chmod(PW_FILE, 0o600)
 
-boot = open("/workspace/mini-soar/deploy/boot.sh").read()
+boot = open(os.path.join(HERE, "boot.sh")).read()
+build = open(os.path.join(HERE, "build.sh")).read()
 
 cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "soar-boot", "namespace": NS},
-      "data": {"boot.sh": boot}}
+      "data": {"boot.sh": boot, "build.sh": build}}
 print("cm", k.req("PATCH", f"/api/v1/namespaces/{NS}/configmaps/soar-boot", cm,
                   ct="application/merge-patch+json")[0])
 
@@ -54,22 +60,37 @@ dep = {
   "spec": {"replicas": 1, "strategy": {"type": "Recreate"},
     "selector": {"matchLabels": {"app": "soar"}},
     "template": {"metadata": {"labels": {"app": "soar"},
-                              "annotations": {"rollout": "secretref-" + APP_REF}},
+                              "annotations": {"rollout": "go-" + APP_REF}},
       "spec": {
+        # golang init container compiles /data/bin/soar; the main container is
+        # alpine + that static binary. Both mount the same PVC, so the binary and
+        # the GOCACHE survive a restart.
+        "initContainers": [{
+          "name": "build", "image": "golang:1.24-alpine",
+          "command": ["sh", "/boot/build.sh"],
+          "env": [
+            {"name": "APP_REF", "value": APP_REF},
+            {"name": "TARBALL_URL", "value": f"https://github.com/BaihakiTanjung/mini-soar/archive/{APP_REF}.tar.gz"},
+          ],
+          "volumeMounts": [{"name": "data", "mountPath": "/data"}, {"name": "boot", "mountPath": "/boot"}],
+          # compile needs real CPU+RSS (modernc sqlite is a large pure-Go build);
+          # 1Gi keeps the cold cache build off the node's memory pressure path.
+          "resources": {"requests": {"cpu": "100m", "memory": "256Mi"},
+                        "limits": {"cpu": "2", "memory": "1Gi"}},
+        }],
         "containers": [{
-          "name": "api", "image": "python:3.11-slim",
+          "name": "api", "image": "alpine:3.20",
           "command": ["sh", "/boot/boot.sh"],
           "env": [
             {"name": "DATABASE_URL", "value": "sqlite:////data/soar.db"},
             {"name": "PLAYBOOK_DIR", "value": "./playbooks"},
             *[cred(n) for n in SECRET_KEYS],
-            {"name": "TARBALL_URL", "value": f"https://github.com/BaihakiTanjung/mini-soar/archive/{APP_REF}.tar.gz"},
             {"name": "APP_REF", "value": APP_REF},
           ],
           "ports": [{"name": "http", "containerPort": 8000}],
           "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8000}, "initialDelaySeconds": 10, "periodSeconds": 10, "failureThreshold": 30},
           "volumeMounts": [{"name": "data", "mountPath": "/data"}, {"name": "boot", "mountPath": "/boot"}],
-          "resources": {"requests": {"cpu": "50m", "memory": "128Mi"}, "limits": {"memory": "512Mi"}},
+          "resources": {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"memory": "256Mi"}},
         }],
         "volumes": [
           {"name": "data", "persistentVolumeClaim": {"claimName": "soar-data"}},
