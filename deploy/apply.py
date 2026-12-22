@@ -9,7 +9,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 # pin the SHA so a redeploy necessarily pulls a different tarball (the .ref marker
 # compares against this exact string). Bump it after every push.
-APP_REF = sys.argv[1] if len(sys.argv) > 1 else "70854741cdb7"
+ARGS = [a for a in sys.argv[1:] if not a.startswith("-")]
+APP_REF = ARGS[0] if ARGS else "70854741cdb7"
+# --dry-run: server-side validate only (?dryRun=All). Exists so a verification
+# harness never has to hand-roll a payload — a hand-rolled one is how a
+# placeholder body once reached the live CM. Safe by construction.
+DRY = "--dry-run" in sys.argv
+Q = "?dryRun=All" if DRY else ""
 
 env = {}
 ENV_FILE = os.path.join(ROOT, ".env") if os.path.exists(os.path.join(ROOT, ".env")) else "/workspace/mini-soar/.env"
@@ -31,11 +37,24 @@ else:
 
 boot = open(os.path.join(HERE, "boot.sh")).read()
 build = open(os.path.join(HERE, "build.sh")).read()
+# guard: a truncated/placeholder body must never reach the cluster. A 1-byte
+# `"x"` data map once landed here and left the deployment un-restartable
+# (init exit 127); size is the cheap proxy for "this is a real script".
+for _n, _v in (("boot.sh", boot), ("build.sh", build)):
+    if len(_v) < 200 or "\n" not in _v:
+        sys.exit(f"apply: refusing to push {_n}: {len(_v)} bytes looks like a stub")
 
 cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "soar-boot", "namespace": NS},
       "data": {"boot.sh": boot, "build.sh": build}}
-print("cm", k.req("PATCH", f"/api/v1/namespaces/{NS}/configmaps/soar-boot", cm,
-                  ct="application/merge-patch+json")[0])
+code, body = k.req("PATCH", f"/api/v1/namespaces/{NS}/configmaps/soar-boot{Q}", cm,
+                   ct="application/merge-patch+json")
+print("cm", code, {"boot.sh": len(boot), "build.sh": len(build)})
+# Read back: the live object is what the pod actually mounts, and a stale or
+# placeholder body there takes the service down on the next restart (it did once).
+live = k.req("GET", f"/api/v1/namespaces/{NS}/configmaps/soar-boot")[1]["data"]
+for f, want in (("boot.sh", boot), ("build.sh", build)):
+    if live.get(f) != want:
+        sys.exit(f"cm soar-boot {f}: live {len(live.get(f) or '')} bytes != repo {len(want)} bytes")
 
 # Credentials live in Secret `soar-credentials` (deploy/secret.py). Guarded GET:
 # fall back to plaintext env only if the Secret is absent, so a fresh cluster
@@ -98,6 +117,6 @@ dep = {
         ],
       }}}}
 
-code, body = k.req("PATCH", f"/apis/apps/v1/namespaces/{NS}/deployments/soar", dep,
+code, body = k.req("PATCH", f"/apis/apps/v1/namespaces/{NS}/deployments/soar{Q}", dep,
                    ct="application/merge-patch+json")
-print("deployment", code, "" if code < 300 else str(body)[:300])
+print("deployment", code, {"dry_run": DRY} if DRY else "", "" if code < 300 else str(body)[:300])
