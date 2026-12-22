@@ -1,0 +1,9 @@
+.env
+.git
+.worktrees
+__pycache__
+*.pyc
+*.db
+test.db
+.venv
+tests
