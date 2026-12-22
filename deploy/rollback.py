@@ -29,6 +29,9 @@ cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "soar-boot",
       "data": {"boot.sh": boot, "build.sh": None}}
 print("cm", k.req("PATCH", f"/api/v1/namespaces/{NS}/configmaps/soar-boot", cm,
                   ct="application/merge-patch+json")[0])
+live = k.req("GET", f"/api/v1/namespaces/{NS}/configmaps/soar-boot")[1]["data"]
+if live.get("boot.sh") != boot:
+    sys.exit(f"cm soar-boot boot.sh: live {len(live.get('boot.sh') or '')} bytes != repo {len(boot)} bytes")
 
 SECRET_KEYS = ["SOAR_AUTH_USER", "SOAR_AUTH_PASSWORD", "VIRUSTOTAL_API_KEY", "ABUSEIPDB_API_KEY"]
 cred = lambda n: {"name": n, "valueFrom": {"secretKeyRef": {"name": "soar-credentials", "key": n}}}
