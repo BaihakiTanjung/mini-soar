@@ -85,5 +85,37 @@ empty password disables auth (local dev + tests).
 ## Deploy
 
 No image build needed. `python3 deploy/apply.py <git-sha>` renders the ConfigMap
-(boot script), PVC, Deployment (python:3.11-slim pulls the public tarball at the
-pinned sha into the PVC), Service and Ingress for `soar.baihakialbiruni.dev`.
+(`boot.sh` + `build.sh`), Deployment and updates the existing PVC/Service/Ingress.
+
+How the binary gets there: the Deployment's **init container** (`golang:1.24-alpine`,
+`sh /boot/build.sh`) fetches the pinned tarball into `/data/app` and compiles
+`/data/bin/soar` with `CGO_ENABLED=0`. The main container is `alpine:3.20` and just
+`exec /data/bin/soar` — the runtime image is only there for `sh` (the boot script and
+`kubectl exec` debugging); the binary is static, so distroless would add nothing but
+would remove the shell operators actually use. There is no Go toolchain on the nodes
+and no image build anywhere (docker/unshare are blocked in the pod).
+
+Caches: `GOCACHE=/data/gocache`, `GOMODCACHE=/data/gomodcache`, both on the PVC.
+
+Measured on the live cluster (vps-38, `golang:1.24-alpine`, 2 CPU / 1Gi limit):
+
+| case | wall time |
+|---|---|
+| cold PVC, cold cache (tarball + all modules + full build) | 7m03s (18:44:42 → 18:51:45) |
+| warm cache, same ref (marker short-circuit) | 3s (19:00:13 → 19:00:16), binary not rebuilt |
+
+A new ref on a warm cache was not measured (no newer commit to deploy); it reuses
+`/data/gocache` and `/data/gomodcache`, so only the changed packages recompile —
+the module download is the bulk of the cold 7m.
+
+Rollback to the Python pod:
+
+    python3 deploy/rollback.py [python-ref]   # default e7368d70d8d8
+
+`kubectl rollout undo` alone is NOT enough: the Go rollout also rewrote the
+`soar-boot` ConfigMap's `boot.sh` (the Python one is kept here as
+`deploy/boot-python.sh`), so undoing only the Deployment leaves the Python
+container running a shell script that waits for `/data/bin/soar`. `rollback.py`
+restores both (removes the init container, sets `python:3.11-slim`, restores the
+Python boot.sh). `/data/soar.db` is untouched throughout, so case history survives
+in either direction.
