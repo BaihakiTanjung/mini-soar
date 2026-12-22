@@ -52,17 +52,20 @@ async def decide(approval_id: int, decision: ApprovalDecision,
     ap = db.query(Approval).filter(Approval.id == approval_id).first()
     if not ap: raise HTTPException(404, "approval not found")
     if ap.status != "pending": raise HTTPException(400, "already decided")
-    ap.status = "approved" if decision.approve else "rejected"
-    db.commit()
     case = db.query(Case).filter(Case.id == ap.case_id).first()
     if decision.approve:
         fn = ACTIONS.get(ap.action)
-        result = await fn(**ap.params) if fn else {"error": "no action"}
-        case.actions_taken = (case.actions_taken or []) + [
-            {"action": ap.action, "params": ap.params,
-             "result": result, "approved": True}]
+        try:
+            result = await fn(**ap.params) if fn else {"error": "no action"}
+        except Exception as e:
+            result = {"error": str(e)}
+        entry = {"action": ap.action, "params": ap.params,
+                 "result": result, "approved": True}
     else:
-        case.actions_taken = (case.actions_taken or []) + [
-            {"action": ap.action, "params": ap.params, "approved": False}]
-    case.status = "closed"; db.commit()
+        entry = {"action": ap.action, "params": ap.params, "approved": False}
+    ap.status = "approved" if decision.approve else "rejected"
+    case.actions_taken = (case.actions_taken or []) + [entry]
+    # action failed -> case is failed, never silently "closed"; approval stays decided
+    case.status = "failed" if "error" in entry.get("result", {}) else "closed"
+    db.commit()
     return {"status": ap.status}
