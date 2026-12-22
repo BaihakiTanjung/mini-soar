@@ -21,10 +21,10 @@ steps:
     params:
       user: "{{user}}"
     require_approval: true
-  - id: notify_step
-    action: notify_slack
+  - id: close_contained
+    action: close_case
     params:
-      message: "Blocked malicious IP {{src_ip}} for user {{user}}"
+      reason: "Malicious IP blocked, user disabled"
   - id: close_fp
     action: close_case
     params:

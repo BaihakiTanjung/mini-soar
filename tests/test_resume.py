@@ -25,7 +25,7 @@ def _patch_enrich(monkeypatch):
 
 
 def test_approve_resumes_rest_of_playbook(monkeypatch):
-    """Real playbook: after approve, notify_slack must run and the case close."""
+    """Real playbook: after approve, the post-gate step runs and the case closes."""
     _patch_enrich(monkeypatch)
     r = client.post("/alert", json={
         "source": "test", "severity": "critical", "type": "suspicious_login",
@@ -43,10 +43,10 @@ def test_approve_resumes_rest_of_playbook(monkeypatch):
 
     c = client.get(f"/cases/{case_id}").json()
     acts = [a["action"] for a in c["actions_taken"]]
-    # ponytail: engine is linear — after notify_step the fallback close_fp step
-    # also runs. Gating on condition labels across a resume is a separate bug;
-    # this task only guarantees the post-gate steps are not dropped.
-    assert acts[:4] == ["enrich_ip", "block_ip", "disable_user", "notify_slack"], acts
+    # resume must run the post-gate close step; the false-positive close_fp
+    # branch must NOT run (it belongs to the on_false path).
+    assert acts == ["enrich_ip", "block_ip", "disable_user", "close_case"], acts
+    assert c["actions_taken"][-1]["params"]["reason"] == "Malicious IP blocked, user disabled"
     assert c["status"] == "closed"
     assert client.get("/approvals").json() == []
 

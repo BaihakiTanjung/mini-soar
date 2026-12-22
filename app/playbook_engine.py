@@ -94,15 +94,26 @@ async def execute_playbook(playbook: dict, alert: dict, case: Case, db: Session,
     ctx = {**alert, "case_id": case.id}
     steps = playbook["steps"]
     labels = {s.get("id"): i for i, s in enumerate(steps)}
+    # ponytail: the engine is linear; a jump lands on its target and then keeps
+    # walking forward — so a branch label would run even when it wasn't chosen.
+    # Track jump targets and skip them unless we jumped there. Need real
+    # exclusive branches (nested if/else) -> rewrite the engine, not this map.
+    targets = {s.get(k) for s in steps for k in ("on_true", "on_false")} - {None}
+    allowed = start
     i = start
     while i < len(steps):
+        jumped = False
+        if steps[i].get("id") in targets and i != allowed:
+            i += 1
+            continue
         await run_step(steps[i], ctx, db, case)
         # a failed step stops the playbook: later containment steps must not run
         if case.status in ("awaiting_approval", "failed"): return
         if "_next_label" in ctx:
             label = ctx.pop("_next_label")
             if label in labels:
-                i = labels[label]; continue
-        i += 1
+                i = labels[label]; allowed = i; jumped = True
+        if not jumped:
+            i += 1
     case.status = "closed"
     db.commit()
