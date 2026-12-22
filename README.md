@@ -86,6 +86,9 @@ empty password disables auth (local dev + tests).
 
 No image build needed. `python3 deploy/apply.py <git-sha>` renders the ConfigMap
 (`boot.sh` + `build.sh`), Deployment and updates the existing PVC/Service/Ingress.
+`apply.py` reads the ConfigMap back after patching and exits nonzero if the live
+bytes differ from the repo files — the pod mounts the live object, so a stale or
+placeholder body there is a restart-time outage even when the manifest is right.
 
 How the binary gets there: the Deployment's **init container** (`golang:1.24-alpine`,
 `sh /boot/build.sh`) fetches the pinned tarball into `/data/app` and compiles
