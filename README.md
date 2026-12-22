@@ -76,3 +76,14 @@ Four tests, no network, no Postgres. They blank the API keys before importing th
 - `Base.metadata.create_all()` runs at import rather than in a FastAPI startup hook — a startup hook does not fire for `TestClient(app)` unless you use it as a context manager. Swap in Alembic when the schema starts changing.
 - Concrete actions (`block_ip`, `disable_user`) are **simulated**; they return a result and record it. Wire them to your firewall / IdP before you trust them.
 - `.env` is gitignored. `.env.example` is the template. Never commit real keys.
+
+## Auth
+
+HTTP Basic on every path except `/healthz`. Set `SOAR_AUTH_USER` / `SOAR_AUTH_PASSWORD`;
+empty password disables auth (local dev + tests).
+
+## Deploy
+
+No image build needed. `python3 deploy/apply.py <git-sha>` renders the ConfigMap
+(boot script), PVC, Deployment (python:3.11-slim pulls the public tarball at the
+pinned sha into the PVC), Service and Ingress for `soar.baihakialbiruni.dev`.
