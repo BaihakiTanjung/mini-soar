@@ -17,7 +17,15 @@ fi
 # wget the tarball instead of git clone: the golang:alpine image has no git, and
 # the tarball URL pins the same commit the marker compares against.
 echo "build: fetching $REF"
-wget -q -O /tmp/src.tgz "$TARBALL_URL"
+# retry: egress from the pod is flaky (observed wget exit 1 within ~1s right
+# after a fresh push, then success). No --retry-on-http-error: a 404 should fail
+# immediately, that is a bad ref not a bad network.
+for i in 1 2 3 4 5; do
+  wget -q -O /tmp/src.tgz "$TARBALL_URL" && break
+  echo "build: wget failed (attempt $i), retrying" >&2
+  sleep 5
+  [ "$i" = 5 ] && { echo "build: cannot fetch $TARBALL_URL" >&2; exit 1; }
+done
 rm -rf "$APP" && mkdir -p "$APP"
 tar -xzf /tmp/src.tgz -C "$APP" --strip-components=1
 echo "$REF" > "$APP/.ref"
