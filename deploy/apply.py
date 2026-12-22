@@ -31,14 +31,30 @@ cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "soar-boot",
 print("cm", k.req("PATCH", f"/api/v1/namespaces/{NS}/configmaps/soar-boot", cm,
                   ct="application/merge-patch+json")[0])
 
-# ponytail: credentials as plain env (owner approved the plaintext pod-spec risk;
-# hermes-admin has no `create secrets`). Move to a Secret the moment RBAC allows.
+# Credentials live in Secret `soar-credentials` (deploy/secret.py). Guarded GET:
+# fall back to plaintext env only if the Secret is absent, so a fresh cluster
+# still deploys without a hard dependency on the secret generator.
+SECRET = "soar-credentials"
+SECRET_KEYS = ["SOAR_AUTH_USER", "SOAR_AUTH_PASSWORD", "VIRUSTOTAL_API_KEY", "ABUSEIPDB_API_KEY"]
+has_secret = k.req("GET", f"/api/v1/namespaces/{NS}/secrets/{SECRET}")[0] == 200
+print("secret", SECRET, "found" if has_secret else "MISSING -> plaintext fallback")
+
+def cred(name):
+    if has_secret:
+        return {"name": name, "valueFrom": {"secretKeyRef": {"name": SECRET, "key": name}}}
+    if name == "SOAR_AUTH_PASSWORD":
+        return {"name": name, "value": SOAR_PW}
+    if name == "SOAR_AUTH_USER":
+        return {"name": name, "value": env.get("SOAR_AUTH_USER") or "admin"}
+    return {"name": name, "value": env.get(name, "")}
+
 dep = {
   "apiVersion": "apps/v1", "kind": "Deployment",
   "metadata": {"name": "soar", "namespace": NS, "labels": {"app": "soar"}},
   "spec": {"replicas": 1, "strategy": {"type": "Recreate"},
     "selector": {"matchLabels": {"app": "soar"}},
-    "template": {"metadata": {"labels": {"app": "soar"}},
+    "template": {"metadata": {"labels": {"app": "soar"},
+                              "annotations": {"rollout": "secretref-" + APP_REF}},
       "spec": {
         "containers": [{
           "name": "api", "image": "python:3.11-slim",
@@ -46,10 +62,7 @@ dep = {
           "env": [
             {"name": "DATABASE_URL", "value": "sqlite:////data/soar.db"},
             {"name": "PLAYBOOK_DIR", "value": "./playbooks"},
-            {"name": "SOAR_AUTH_USER", "value": "admin"},
-            {"name": "SOAR_AUTH_PASSWORD", "value": SOAR_PW},
-            {"name": "VIRUSTOTAL_API_KEY", "value": env.get("VIRUSTOTAL_API_KEY", "")},
-            {"name": "ABUSEIPDB_API_KEY", "value": env.get("ABUSEIPDB_API_KEY", "")},
+            *[cred(n) for n in SECRET_KEYS],
             {"name": "TARBALL_URL", "value": f"https://github.com/BaihakiTanjung/mini-soar/archive/{APP_REF}.tar.gz"},
             {"name": "APP_REF", "value": APP_REF},
           ],
