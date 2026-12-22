@@ -1,5 +1,6 @@
-import uuid
-from fastapi import FastAPI, Depends, HTTPException
+import uuid, secrets, os
+from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from app.database import engine, Base, get_db
 from app.models import Case, Approval
@@ -10,6 +11,34 @@ from app.playbook_engine import load_playbooks, match_trigger, execute_playbook
 from app.actions.registry import ACTIONS
 
 app = FastAPI(title="Mini SOAR")
+
+# ponytail: HTTP Basic on everything except /healthz. Empty SOAR_AUTH_PASSWORD
+# disables auth (local tests + TestClient). Real SSO belongs in an ingress
+# forwardAuth, not here.
+AUTH_USER = os.environ.get("SOAR_AUTH_USER", "admin")
+AUTH_PASS = os.environ.get("SOAR_AUTH_PASSWORD", "")
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if AUTH_PASS and request.url.path != "/healthz":
+        hdr = request.headers.get("authorization", "")
+        ok = False
+        if hdr.startswith("Basic "):
+            try:
+                import base64
+                user, _, pw = base64.b64decode(hdr[6:]).decode().partition(":")
+                ok = (secrets.compare_digest(user, AUTH_USER)
+                      and secrets.compare_digest(pw, AUTH_PASS))
+            except Exception:
+                ok = False
+        if not ok:
+            return JSONResponse({"detail": "unauthorized"}, 401,
+                                headers={"WWW-Authenticate": 'Basic realm="soar"'})
+    return await call_next(request)
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
 
 # ponytail: create_all at import, not in a startup hook. Idempotent, and it works
 # for TestClient without `with TestClient(app)`. Swap for Alembic when the schema starts migrating.
