@@ -1,0 +1,31 @@
+name: suspicious_login
+description: Handle suspicious login alerts
+trigger:
+  type: suspicious_login
+  severity: [high, critical]
+steps:
+  - id: enrich_ip
+    action: enrich_ip
+    params:
+      ip: "{{src_ip}}"
+  - id: decide
+    condition: "{{enrich_ip.malicious}} == True"
+    on_true: block_ip_step
+    on_false: close_fp
+  - id: block_ip_step
+    action: block_ip
+    params:
+      ip: "{{src_ip}}"
+  - id: disable_user_step
+    action: disable_user
+    params:
+      user: "{{user}}"
+    require_approval: true
+  - id: notify_step
+    action: notify_slack
+    params:
+      message: "Blocked malicious IP {{src_ip}} for user {{user}}"
+  - id: close_fp
+    action: close_case
+    params:
+      reason: "IP not malicious"

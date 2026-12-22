@@ -1,0 +1,68 @@
+import uuid
+from fastapi import FastAPI, Depends, HTTPException
+from sqlalchemy.orm import Session
+from app.database import engine, Base, get_db
+from app.models import Case, Approval
+from app.schemas import AlertIn, CaseOut, ApprovalDecision
+from app.normalizer import normalize
+from app.config import settings
+from app.playbook_engine import load_playbooks, match_trigger, execute_playbook
+from app.actions.registry import ACTIONS
+
+app = FastAPI(title="Mini SOAR")
+
+# ponytail: create_all at import, not in a startup hook. Idempotent, and it works
+# for TestClient without `with TestClient(app)`. Swap for Alembic when the schema starts migrating.
+Base.metadata.create_all(bind=engine)
+
+PLAYBOOKS = load_playbooks(settings.PLAYBOOK_DIR)
+
+@app.post("/alert")
+async def receive_alert(alert: AlertIn, db: Session = Depends(get_db)):
+    norm = normalize(alert)
+    case = Case(id=str(uuid.uuid4()), source=norm["source"],
+                severity=norm["severity"], type=norm["type"],
+                src_ip=norm["src_ip"], user=norm["user"],
+                alert_json=norm, status="new")
+    db.add(case); db.commit(); db.refresh(case)
+    for pb in PLAYBOOKS:
+        if match_trigger(norm, pb.get("trigger", {})):
+            case.status = "running"; db.commit()
+            await execute_playbook(pb, norm, case, db)
+            break
+    return {"case_id": case.id, "status": case.status}
+
+@app.get("/cases", response_model=list[CaseOut])
+def list_cases(db: Session = Depends(get_db)):
+    return db.query(Case).order_by(Case.created_at.desc()).all()
+
+@app.get("/cases/{case_id}", response_model=CaseOut)
+def get_case(case_id: str, db: Session = Depends(get_db)):
+    c = db.query(Case).filter(Case.id == case_id).first()
+    if not c: raise HTTPException(404, "not found")
+    return c
+
+@app.get("/approvals")
+def list_approvals(db: Session = Depends(get_db)):
+    return db.query(Approval).filter(Approval.status == "pending").all()
+
+@app.post("/approvals/{approval_id}/decide")
+async def decide(approval_id: int, decision: ApprovalDecision,
+                 db: Session = Depends(get_db)):
+    ap = db.query(Approval).filter(Approval.id == approval_id).first()
+    if not ap: raise HTTPException(404, "approval not found")
+    if ap.status != "pending": raise HTTPException(400, "already decided")
+    ap.status = "approved" if decision.approve else "rejected"
+    db.commit()
+    case = db.query(Case).filter(Case.id == ap.case_id).first()
+    if decision.approve:
+        fn = ACTIONS.get(ap.action)
+        result = await fn(**ap.params) if fn else {"error": "no action"}
+        case.actions_taken = (case.actions_taken or []) + [
+            {"action": ap.action, "params": ap.params,
+             "result": result, "approved": True}]
+    else:
+        case.actions_taken = (case.actions_taken or []) + [
+            {"action": ap.action, "params": ap.params, "approved": False}]
+    case.status = "closed"; db.commit()
+    return {"status": ap.status}
