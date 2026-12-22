@@ -102,11 +102,12 @@ Measured on the live cluster (vps-38, `golang:1.24-alpine`, 2 CPU / 1Gi limit):
 | case | wall time |
 |---|---|
 | cold PVC, cold cache (tarball + all modules + full build) | 7m03s (18:44:42 → 18:51:45) |
-| warm cache, same ref (marker short-circuit) | 3s (19:00:13 → 19:00:16), binary not rebuilt |
+| warm cache, warm-pass 2 same ref (marker short-circuit) | 3s (19:00:13 → 19:00:16), binary not rebuilt |
+| warm cache, new ref (03f8c64 → d30699b, one-line shell change) | 13s (19:10:58 → 19:11:11) |
 
-A new ref on a warm cache was not measured (no newer commit to deploy); it reuses
-`/data/gocache` and `/data/gomodcache`, so only the changed packages recompile —
-the module download is the bulk of the cold 7m.
+The cold 7m is almost all module download (`modernc.org/sqlite` +
+`modernc.org/libc` are large pure-Go packages); the warm ref bump only recompiles
+changed packages against the cached GOCACHE/GOMODCACHE.
 
 Rollback to the Python pod:
 
