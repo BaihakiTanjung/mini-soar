@@ -102,12 +102,11 @@ func (s *Server) alert(w http.ResponseWriter, r *http.Request) {
 		writeDetail(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	decoded, verrs := decodeJSON(body)
-	if len(verrs) > 0 {
-		writeValidation(w, verrs)
-		return
+	decoded, verrs, fatal := decodeJSON(body, r)
+	if !fatal && len(verrs) == 0 {
+		verrs = validateAlert(decoded)
 	}
-	if verrs := validateAlert(decoded); len(verrs) > 0 {
+	if len(verrs) > 0 {
 		writeValidation(w, verrs)
 		return
 	}
@@ -187,26 +186,32 @@ func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
 
 // decide is POST /approvals/{id}/decide (app/main.py::decide).
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
-	id, perr := parseApprovalID(r.PathValue("id"))
-	if perr != nil {
-		writeValidation(w, []pydErr{*perr})
-		return
-	}
 	body, err := readBody(r)
 	if err != nil {
 		writeDetail(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	decoded, verrs := decodeJSON(body)
+	// FastAPI parses the body before validating dependencies, and a JSON decode
+	// failure is raised on its own; everything else (path + body schema) is
+	// collected into one list, path error first.
+	decoded, verrs, fatal := decodeJSON(body, r)
+	var approve bool
+	if !fatal {
+		// Path and body errors come back together, path first.
+		bodyErrs := []pydErr(nil)
+		if len(verrs) == 0 {
+			approve, bodyErrs = validateDecision(decoded)
+		}
+		if _, perr := parseApprovalID(r.PathValue("id")); perr != nil {
+			verrs = append([]pydErr{*perr}, verrs...)
+		}
+		verrs = append(verrs, bodyErrs...)
+	}
 	if len(verrs) > 0 {
 		writeValidation(w, verrs)
 		return
 	}
-	approve, verrs := validateDecision(decoded)
-	if len(verrs) > 0 {
-		writeValidation(w, verrs)
-		return
-	}
+	id, _ := parseApprovalID(r.PathValue("id"))
 
 	found, err := s.Eng.Decide(id, approve)
 	if err != nil {
@@ -234,6 +239,9 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 // validateDecision checks ApprovalDecision{approve: bool}, including pydantic's
 // lax string/number coercion.
 func validateDecision(body any) (bool, []pydErr) {
+	if body == nil {
+		return false, []pydErr{{Type: "missing", Loc: []any{"body"}, Msg: "Field required", Input: nil}}
+	}
 	m, ok := body.(map[string]any)
 	if !ok {
 		return false, []pydErr{{Type: "model_attributes_type", Loc: []any{"body"},
@@ -257,6 +265,9 @@ func validateDecision(body any) (bool, []pydErr) {
 // validateAlert returns the pydantic error list for AlertIn (app/schemas.py),
 // in field declaration order.
 func validateAlert(body any) []pydErr {
+	if body == nil {
+		return []pydErr{{Type: "missing", Loc: []any{"body"}, Msg: "Field required", Input: nil}}
+	}
 	m, isMap := body.(map[string]any)
 	if !isMap {
 		return []pydErr{{Type: "model_attributes_type", Loc: []any{"body"},
@@ -317,20 +328,38 @@ func optStr(v any) *string {
 
 // decodeJSON mirrors starlette's parsing: a decode failure is one json_invalid
 // error at loc ["body",1], not a generic 422.
-func decodeJSON(body []byte) (any, []pydErr) {
-	if len(strings.TrimSpace(string(body))) == 0 {
-		return nil, []pydErr{{Type: "missing", Loc: []any{"body"}, Msg: "Field required", Input: nil}}
+// decodeJSON mirrors starlette's body parsing. fatal is true when json.loads
+// raised: FastAPI raises that validation error on its own, before any field or
+// path validation happens. Everything else (no body, wrong content type, a
+// non-dict payload) is a normal pydantic error that gets aggregated.
+func decodeJSON(body []byte, r *http.Request) (v any, verrs []pydErr, fatal bool) {
+	if len(body) == 0 {
+		return nil, []pydErr{{Type: "missing", Loc: []any{"body"}, Msg: "Field required", Input: nil}}, false
 	}
-	var v any
-	if err := json.Unmarshal(body, &v); err != nil {
-		// ponytail: ctx.error is Go's decoder wording, not Python's ("Expecting
-		// property name enclosed in double quotes"). Translating decoder text is
-		// infinite surface -> reword only if a client parses ctx.
-		return nil, []pydErr{{Type: "json_invalid", Loc: []any{"body", 1},
-			Msg: "JSON decode error", Input: map[string]any{},
-			Ctx: map[string]any{"error": err.Error()}}}
+	if !jsonContentType(r.Header.Get("Content-Type")) {
+		// FastAPI only parses a JSON body for application/json or */*+json;
+		// otherwise the raw bytes are handed to pydantic, which rejects them.
+		return string(body), []pydErr{{Type: "model_attributes_type", Loc: []any{"body"},
+			Msg: "Input should be a valid dictionary or object to extract fields from", Input: string(body)}}, false
 	}
-	return v, nil
+	v, jerr := pyDecode(body)
+	if jerr != nil {
+		return nil, []pydErr{{Type: "json_invalid", Loc: []any{"body", jerr.pos},
+			Msg: "JSON decode error", Input: map[string]any{}, Ctx: map[string]any{"error": jerr.msg}}}, true
+	}
+	return v, nil, false
+}
+
+// jsonContentType is FastAPI's gate: maintype "application" and subtype "json"
+// or "…+json", lower-cased, parameters stripped. A missing header passes (the
+// service parses the body as JSON), any other type does not.
+func jsonContentType(ct string) bool {
+	if ct == "" {
+		return true
+	}
+	ct = strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	main, sub, ok := strings.Cut(ct, "/")
+	return ok && main == "application" && (sub == "json" || strings.HasSuffix(sub, "+json"))
 }
 
 func missing(field string, body any) pydErr {

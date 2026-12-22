@@ -195,14 +195,14 @@ func (e *Engine) Decide(approvalID int64, approve bool) (found bool, err error) 
 		_ = json.Unmarshal(ap.Params, &params)
 	}
 
-	entry := map[string]any{"action": ap.Action, "params": params, "approved": approve}
+	entry := actionEntry{Action: ap.Action, Params: params, Approved: &approve}
 	failed := false
 	if approve {
 		result, resultErr := e.exec(ap.Action, params)
-		entry["result"] = result
+		entry.Result = result
 		failed = resultErr != nil || errored(result)
 	}
-	entries = append(entries, entry)
+	entries = append(entries, mustRaw(entry))
 	if err := e.persist(ap.CaseID, entries); err != nil {
 		return true, err
 	}
@@ -301,7 +301,7 @@ func (e *Engine) Execute(pb *Playbook, alert map[string]any, caseID string, star
 
 // runStep executes one step. parked=true means an approval row was inserted;
 // failed=true means the action returned an error.
-func (e *Engine) runStep(step Step, ctx map[string]any, caseID string, entries *[]any) (parked, failed bool, err error) {
+func (e *Engine) runStep(step Step, ctx map[string]any, caseID string, entries *[]json.RawMessage) (parked, failed bool, err error) {
 	if step.Condition != "" {
 		ok, cerr := Eval(step.Condition, ctx)
 		if cerr != nil {
@@ -349,11 +349,7 @@ func (e *Engine) runStep(step Step, ctx map[string]any, caseID string, entries *
 
 	result, resultErr := e.exec(step.Action, params)
 	ctx[step.ID] = result
-	*entries = append(*entries, map[string]any{
-		"action": step.Action,
-		"params": params,
-		"result": result,
-	})
+	*entries = append(*entries, mustRaw(actionEntry{Action: step.Action, Params: params, Result: result}))
 	if resultErr != nil || errored(result) {
 		return false, true, nil
 	}
@@ -382,16 +378,23 @@ func (e *Engine) exec(name string, params map[string]any) (map[string]any, error
 	return res, nil
 }
 
-func (e *Engine) persist(caseID string, entries []any) error {
+func (e *Engine) persist(caseID string, entries []json.RawMessage) error {
 	raw, err := json.Marshal(entries)
 	if err != nil {
 		return err
 	}
+	// json.Marshal of a nil slice writes "null"; Python wrote "[]".
+	if entries == nil {
+		raw = []byte("[]")
+	}
 	return e.Store.SetActionsTaken(caseID, raw)
 }
 
-func decodeActions(raw json.RawMessage) []any {
-	var out []any
+// decodeActions keeps each entry as its stored bytes: re-marshalling through
+// map[string]any would sort keys and break byte parity with the rows the Python
+// engine wrote.
+func decodeActions(raw json.RawMessage) []json.RawMessage {
+	var out []json.RawMessage
 	if len(raw) == 0 {
 		return nil
 	}
@@ -399,6 +402,23 @@ func decodeActions(raw json.RawMessage) []any {
 		return nil
 	}
 	return out
+}
+
+// actionEntry is one actions_taken element, in the field order the Python engine
+// emitted (result only on approval, approved only on a decision).
+type actionEntry struct {
+	Action   string         `json:"action"`
+	Params   map[string]any `json:"params"`
+	Result   map[string]any `json:"result,omitempty"`
+	Approved *bool          `json:"approved,omitempty"`
+}
+
+func mustRaw(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return raw
 }
 
 // render substitutes {{path}} references from ctx, recursively through maps and

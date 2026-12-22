@@ -343,3 +343,119 @@ func TestAlertNoMatchStaysNew(t *testing.T) {
 		t.Fatalf("no-match alert: %d %q", w.Code, w.Body.String())
 	}
 }
+
+// TestContentTypeGating covers the round-1 real bug: FastAPI only parses a JSON
+// body for application/json (or */*+json), so anything else is handed to
+// pydantic as raw bytes and 422s — it must never reach the store.
+func TestContentTypeGating(t *testing.T) {
+	p := parityFixture(t)
+	h, st := server(t, "", "")
+	body := `{"source":"ct","severity":"low","type":"ct_probe"}`
+	for _, tc := range []struct{ name, ct, want string }{
+		{"text/plain", "text/plain", p["alert_ct_text_plain"]},
+		{"form", "application/x-www-form-urlencoded", p["alert_ct_form"]},
+	} {
+		w := do(h, "POST", "/alert", body, map[string]string{"Content-Type": tc.ct})
+		if w.Code != 422 || w.Body.String() != tc.want {
+			t.Fatalf("%s: %d %q want %q", tc.name, w.Code, w.Body.String(), tc.want)
+		}
+	}
+	cases, err := st.ListCases()
+	if err != nil || len(cases) != 0 {
+		t.Fatalf("rejected requests must not be stored: %v %d cases", err, len(cases))
+	}
+}
+
+// TestJSONInvalidParity pins the json_invalid loc offset and ctx.error wording to
+// CPython's json.loads (FastAPI puts e.pos in loc and e.msg in ctx.error).
+func TestJSONInvalidParity(t *testing.T) {
+	p := parityFixture(t)
+	h, _ := server(t, "", "")
+	for _, tc := range []struct{ key, body string }{
+		{"alert_json_invalid_6", `{"a": }`},
+		{"alert_json_invalid_0", "not json"},
+		{"alert_json_invalid_3", "   "},
+		{"alert_json_invalid_7", `{"a":1,}`},
+		{"alert_json_invalid_ctrl", "{\"a\":\"x\ny\"}"},
+		{"alert_json_invalid_escape", `{"a":"\q"}`},
+		{"alert_json_invalid_extra", `{"a":1}{"b":2}`},
+	} {
+		w := do(h, "POST", "/alert", tc.body, map[string]string{"Content-Type": "application/json"})
+		if w.Code != 422 || w.Body.String() != p[tc.key] {
+			t.Fatalf("%s: %d %q want %q", tc.key, w.Code, w.Body.String(), p[tc.key])
+		}
+	}
+}
+
+// TestDecideAggregatesPathAndBody covers FastAPI's single validation pass: a bad
+// path param and a bad body come back in one detail list, path error first.
+func TestDecideAggregatesPathAndBody(t *testing.T) {
+	p := parityFixture(t)
+	h, _ := server(t, "", "")
+	for _, tc := range []struct{ key, body, want string }{
+		{"decide_agg_missing", `{}`, p["decide_agg_missing"]},
+		{"decide_agg_bool", `{"approve":"nope"}`, p["decide_agg_bool"]},
+	} {
+		w := do(h, "POST", "/approvals/abc/decide", tc.body, map[string]string{"Content-Type": "application/json"})
+		if w.Code != 422 || w.Body.String() != tc.want {
+			t.Fatalf("%s: %d %q want %q", tc.key, w.Code, w.Body.String(), tc.want)
+		}
+	}
+	// A JSON decode failure aborts the dependency pass, so the path error is not
+	// reported alongside it (verified against the live service).
+	w := do(h, "POST", "/approvals/abc/decide", "notjson", map[string]string{"Content-Type": "application/json"})
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"json_invalid"`) ||
+		strings.Contains(w.Body.String(), `"int_parsing"`) {
+		t.Fatalf("bad json body: %d %q", w.Code, w.Body.String())
+	}
+}
+
+// TestMethodNotAllowedAllow covers the Allow header (Python sets it) and HEAD,
+// which FastAPI answers with 405 rather than serving the GET response.
+func TestMethodNotAllowedAllow(t *testing.T) {
+	p := parityFixture(t)
+	h, _ := server(t, "", "")
+	for _, tc := range []struct{ method, path, allow string }{
+		{"GET", "/alert", "POST"},
+		{"POST", "/cases", "GET"},
+		{"POST", "/healthz", "GET"},
+		{"HEAD", "/healthz", "GET"},
+		{"HEAD", "/cases", "GET"},
+		{"HEAD", "/cases/nope", "GET"},
+		{"OPTIONS", "/cases", "GET"},
+	} {
+		w := do(h, tc.method, tc.path, "", nil)
+		if w.Code != 405 || w.Body.String() != p["method_not_allowed"] {
+			t.Fatalf("%s %s: %d %q", tc.method, tc.path, w.Code, w.Body.String())
+		}
+		if got := w.Header().Get("Allow"); got != tc.allow {
+			t.Fatalf("%s %s: Allow = %q, want %q", tc.method, tc.path, got, tc.allow)
+		}
+	}
+}
+
+// TestPathRouting covers Starlette's trailing-slash redirect and its refusal to
+// clean paths: the Go default 301 with a text/html body is not acceptable, and
+// dot segments are legal {id} values here.
+func TestPathRouting(t *testing.T) {
+	p := parityFixture(t)
+	h, _ := server(t, "", "")
+	req := httptest.NewRequest("GET", "/cases/?a=1", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 307 || w.Body.String() != "" {
+		t.Fatalf("trailing slash: %d %q", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Location"); got != "http://example.com/cases?a=1" {
+		t.Fatalf("Location = %q", got)
+	}
+	for _, path := range []string{"//cases", "//", "/healthz/../cases", "/healthz/./", "/cases//x"} {
+		w := do(h, "GET", path, "", nil)
+		if w.Code != 404 || w.Body.String() != p["unknown_route"] {
+			t.Fatalf("%s: %d %q", path, w.Code, w.Body.String())
+		}
+	}
+	if w := do(h, "GET", "/cases/.", "", nil); w.Code != 404 || w.Body.String() != p["notfound"] {
+		t.Fatalf("/cases/. should be a lookup miss, not a redirect: %d %q", w.Code, w.Body.String())
+	}
+}

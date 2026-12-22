@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BaihakiTanjung/mini-soar/internal/actions"
@@ -536,5 +537,43 @@ steps:
 	sev, ok := pb.Trigger["severity"].([]any)
 	if !ok || len(sev) != 2 {
 		t.Errorf("severity = %#v", pb.Trigger["severity"])
+	}
+}
+
+// TestActionsTakenKeyOrder pins the actions_taken entry shape and key order to
+// what the Python engine wrote ({"action","params","result"}, plus "approved"
+// on a decision). Re-marshalling stored entries through map[string]any used to
+// sort them and break byte parity on the case object.
+func TestActionsTakenKeyOrder(t *testing.T) {
+	e := newEngine(t, shippedPlaybook(t))
+	id := seededCase(t, e, map[string]any{"source": "edr", "severity": "critical",
+		"type": "suspicious_login", "src_ip": "198.51.100.7", "user": "bob"})
+	if _, err := e.Start(map[string]any{"source": "edr", "severity": "critical",
+		"type": "suspicious_login", "src_ip": "198.51.100.7", "user": "bob"}, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	aps, err := e.Store.ListPendingApprovals()
+	if err != nil || len(aps) != 1 {
+		t.Fatalf("pending approvals: %v %+v", err, aps)
+	}
+	if _, err := e.Decide(aps[0].ID, true); err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	c, err := e.Store.GetCase(id)
+	if err != nil {
+		t.Fatalf("get case: %v", err)
+	}
+	got := string(c.ActionsTaken)
+	// Result maps come from action stubs and stay sorted; only the entry keys
+	// and their order are what the Python engine's shape pins down.
+	for _, want := range []string{
+		`[{"action":"enrich_ip","params":{"ip":"198.51.100.7"},"result":{`,
+		`{"action":"disable_user","params":{"user":"bob"},"result":{`,
+		`,"approved":true}`,
+		`{"action":"close_case","params":{"reason":`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("want %q in actions_taken:\n got %s", want, got)
+		}
 	}
 }
