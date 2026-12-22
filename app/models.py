@@ -24,4 +24,6 @@ class Approval(Base):
     action = Column(String)
     params = Column(JSON)
     status = Column(String, default="pending")
+    # id of the step that parked here; resume continues after it
+    resume_at = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

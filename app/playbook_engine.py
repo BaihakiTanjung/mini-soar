@@ -59,7 +59,8 @@ async def run_step(step: dict, ctx: dict, db: Session, case: Case):
     params = render(step.get("params", {}), ctx)
     if step.get("require_approval"):
         db.add(Approval(case_id=case.id, action=action_name,
-                        params=params, status="pending"))
+                        params=params, status="pending",
+                        resume_at=step.get("id")))
         case.status = "awaiting_approval"
         db.commit()
         return
@@ -79,11 +80,12 @@ async def run_step(step: dict, ctx: dict, db: Session, case: Case):
         return
     db.commit()
 
-async def execute_playbook(playbook: dict, alert: dict, case: Case, db: Session):
+async def execute_playbook(playbook: dict, alert: dict, case: Case, db: Session,
+                           start: int = 0):
     ctx = {**alert, "case_id": case.id}
     steps = playbook["steps"]
     labels = {s.get("id"): i for i, s in enumerate(steps)}
-    i = 0
+    i = start
     while i < len(steps):
         await run_step(steps[i], ctx, db, case)
         # a failed step stops the playbook: later containment steps must not run

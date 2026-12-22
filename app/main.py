@@ -46,6 +46,19 @@ def get_case(case_id: str, db: Session = Depends(get_db)):
 def list_approvals(db: Session = Depends(get_db)):
     return db.query(Approval).filter(Approval.status == "pending").all()
 
+async def resume_playbook(case: Case, db: Session, start_after: str):
+    """Continue the matching playbook after the approved step. Resume inside the
+    FULL step list (not a slice) so condition labels still resolve correctly."""
+    for pb in PLAYBOOKS:
+        if not match_trigger(case.alert_json, pb.get("trigger", {})):
+            continue
+        steps = pb["steps"]
+        ids = [s.get("id") for s in steps]
+        i = ids.index(start_after) + 1 if start_after in ids else len(steps)
+        await execute_playbook(pb, case.alert_json, case, db, start=i)
+        return
+
+
 @app.post("/approvals/{approval_id}/decide")
 async def decide(approval_id: int, decision: ApprovalDecision,
                  db: Session = Depends(get_db)):
@@ -65,7 +78,11 @@ async def decide(approval_id: int, decision: ApprovalDecision,
         entry = {"action": ap.action, "params": ap.params, "approved": False}
     ap.status = "approved" if decision.approve else "rejected"
     case.actions_taken = (case.actions_taken or []) + [entry]
-    # action failed -> case is failed, never silently "closed"; approval stays decided
-    case.status = "failed" if "error" in entry.get("result", {}) else "closed"
+    # failed action -> case "failed"; never silently "closed". On success the
+    # resume path owns the final status (execute_playbook closes it).
+    failed = "error" in entry.get("result", {})
+    case.status = "failed" if failed else ("running" if decision.approve else "closed")
     db.commit()
+    if decision.approve and not failed:
+        await resume_playbook(case, db, ap.resume_at)
     return {"status": ap.status}
