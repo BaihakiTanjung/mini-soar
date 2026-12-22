@@ -51,3 +51,25 @@ def test_no_match_playbook_leaves_case_new():
 
 def test_unknown_case_404():
     assert client.get("/cases/nope").status_code == 404
+
+
+def test_eval_condition_payloads_inert(tmp_path):
+    """Alert-controlled data must never reach eval as source. Both payloads
+    from the critical review (t_dfc6e7e6) must be inert, and no marker file
+    may be created."""
+    from app.playbook_engine import eval_condition
+
+    marker = "/tmp/pwned_eval"
+    assert not os.path.exists(marker)
+
+    # branch bypass attempt
+    assert eval_condition('{{user}} == "bob"', {"user": '1==1 or "z"'}) is False
+    # RCE attempt
+    rce = f'__import__("os").system("touch {marker}")'
+    assert eval_condition("{{user}} == 'bob'", {"user": rce}) is False
+    assert not os.path.exists(marker)
+
+    # legitimate comparison still works, incl. the shipped-document shape
+    assert eval_condition("{{x}} == True", {"x": True}) is True
+    assert eval_condition("{{x}} != True", {"x": False}) is True
+

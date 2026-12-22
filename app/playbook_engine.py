@@ -1,4 +1,4 @@
-import re, yaml
+import re, ast, yaml
 from pathlib import Path
 from typing import Any
 from sqlalchemy.orm import Session
@@ -39,11 +39,20 @@ def render(value: Any, ctx: dict) -> Any:
     return value
 
 def eval_condition(cond: str, ctx: dict) -> bool:
-    rendered = render(cond, ctx)
+    # ponytail: only `<expr> ==|!= <python-literal>` is supported. Alert data is
+    # compared as a Python literal, never eval'd as source. Need richer
+    # conditions -> separate whitelisted-AST card.
+    rendered = render(cond, ctx).strip()
+    m = re.fullmatch(r"(.+?)\s*(==|!=)\s*(.+)", rendered)
+    if not m:
+        return False
+    left, op, right = (g.strip() for g in m.groups())
     try:
-        return bool(eval(rendered, {"__builtins__": {}}, {}))
+        left = ctx[left] if left in ctx else ast.literal_eval(left)
+        right = ast.literal_eval(right)
     except Exception:
         return False
+    return (left == right) if op == "==" else (left != right)
 
 async def run_step(step: dict, ctx: dict, db: Session, case: Case):
     if "parallel" in step:
