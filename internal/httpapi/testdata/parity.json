@@ -1,0 +1,17 @@
+{
+  "_note": "Captured from the live Python service (FastAPI 0.110 / pydantic 2.6.4) answering these exact requests against these exact rows. The test asserts byte equality.",
+  "cases": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"source\":\"sentinel\",\"severity\":\"critical\",\"type\":\"suspicious_login\",\"src_ip\":\"203.0.113.9\",\"user\":\"bob\",\"status\":\"closed\",\"enrichment\":{\"malicious\":true},\"actions_taken\":[{\"action\":\"enrich_ip\",\"params\":{\"ip\":\"203.0.113.9\"},\"result\":{\"malicious\":true,\"vt_score\":7,\"details\":{\"vt_malicious\":7}}},{\"action\":\"block_ip\",\"params\":{\"ip\":\"203.0.113.9\"},\"result\":{\"blocked\":true,\"ip\":\"203.0.113.9\",\"note\":\"simulated\"}}]},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"source\":\"edr\",\"severity\":\"low\",\"type\":\"port_scan\",\"src_ip\":null,\"user\":null,\"status\":\"new\",\"enrichment\":{},\"actions_taken\":[]}]",
+  "case": "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"source\":\"sentinel\",\"severity\":\"critical\",\"type\":\"suspicious_login\",\"src_ip\":\"203.0.113.9\",\"user\":\"bob\",\"status\":\"closed\",\"enrichment\":{\"malicious\":true},\"actions_taken\":[{\"action\":\"enrich_ip\",\"params\":{\"ip\":\"203.0.113.9\"},\"result\":{\"malicious\":true,\"vt_score\":7,\"details\":{\"vt_malicious\":7}}},{\"action\":\"block_ip\",\"params\":{\"ip\":\"203.0.113.9\"},\"result\":{\"blocked\":true,\"ip\":\"203.0.113.9\",\"note\":\"simulated\"}}]}",
+  "approvals": "[{\"params\":{\"user\":\"bob\"},\"id\":1,\"resume_at\":\"disable_user_step\",\"status\":\"pending\",\"case_id\":\"11111111-1111-4111-8111-111111111111\",\"action\":\"disable_user\",\"created_at\":\"2026-12-22T15:41:07\"}]",
+  "healthz": "{\"ok\":true}",
+  "notfound": "{\"detail\":\"not found\"}",
+  "unknown_route": "{\"detail\":\"Not Found\"}",
+  "method_not_allowed": "{\"detail\":\"Method Not Allowed\"}",
+  "unauthorized": "{\"detail\":\"unauthorized\"}",
+  "decide_rejected": "{\"status\":\"rejected\"}",
+  "decide_replay": "{\"detail\":\"already decided\"}",
+  "decide_missing": "{\"detail\":\"approval not found\"}",
+  "alert422_missing": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"source\"],\"msg\":\"Field required\",\"input\":{},\"url\":\"https://errors.pydantic.dev/2.6/v/missing\"},{\"type\":\"missing\",\"loc\":[\"body\",\"severity\"],\"msg\":\"Field required\",\"input\":{},\"url\":\"https://errors.pydantic.dev/2.6/v/missing\"},{\"type\":\"missing\",\"loc\":[\"body\",\"type\"],\"msg\":\"Field required\",\"input\":{},\"url\":\"https://errors.pydantic.dev/2.6/v/missing\"}]}",
+  "alert422_stringtype": "{\"detail\":[{\"type\":\"string_type\",\"loc\":[\"body\",\"src_ip\"],\"msg\":\"Input should be a valid string\",\"input\":5,\"url\":\"https://errors.pydantic.dev/2.6/v/string_type\"}]}",
+  "alert422_dicttype": "{\"detail\":[{\"type\":\"dict_type\",\"loc\":[\"body\",\"raw\"],\"msg\":\"Input should be a valid dictionary\",\"input\":[1],\"url\":\"https://errors.pydantic.dev/2.6/v/dict_type\"}]}"
+}
