@@ -56,7 +56,8 @@ async def resume_playbook(case: Case, db: Session, start_after: str):
         ids = [s.get("id") for s in steps]
         i = ids.index(start_after) + 1 if start_after in ids else len(steps)
         await execute_playbook(pb, case.alert_json, case, db, start=i)
-        return
+        return True
+    return False
 
 
 @app.post("/approvals/{approval_id}/decide")
@@ -84,5 +85,6 @@ async def decide(approval_id: int, decision: ApprovalDecision,
     case.status = "failed" if failed else ("running" if decision.approve else "closed")
     db.commit()
     if decision.approve and not failed:
-        await resume_playbook(case, db, ap.resume_at)
+        if not await resume_playbook(case, db, ap.resume_at):
+            case.status = "closed"; db.commit()   # no playbook to resume: don't strand the case
     return {"status": ap.status}
