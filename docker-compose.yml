@@ -1,4 +1,3 @@
-version: "3.9"
 services:
   db:
     image: postgres:16
@@ -6,6 +5,11 @@ services:
       POSTGRES_USER: soar
       POSTGRES_PASSWORD: soar
       POSTGRES_DB: soar
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soar -d soar"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     ports:
       - "5440:5432"
     volumes:
@@ -20,6 +24,7 @@ services:
     env_file:
       - .env
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 volumes:
   pgdata:
