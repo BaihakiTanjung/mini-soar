@@ -115,6 +115,6 @@ print("netpol", k.req("PATCH", f"/apis/networking.k8s.io/v1/namespaces/{NS}/netw
 
 print()
 print("image:", IMAGE)
-print("auth user: admin  password in deploy/.soar_password")
+print("auth:", "BASIC (SOAR_AUTH_USER/SOAR_AUTH_PASSWORD)" if SOAR_PW else "open (no SOAR_AUTH_PASSWORD)")
 print("verify: curl -sI https://soar.baihakialbiruni.dev/healthz")
 print("smoke:  python3 deploy/smoke-public.py")
