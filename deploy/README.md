@@ -15,9 +15,12 @@ onto the PVC and compiled there once.
 
 Usage:
 
-    python3 deploy/apply.py <git-sha>          # deploy that ref
+    python3 deploy/apply.py <git-sha>          # deploy that ref (must be a Go ref)
     python3 deploy/apply.py --dry-run <sha>    # server-side validate only
     python3 deploy/rollback.py [python-ref]    # default e7368d70d8d8
+
+The SHA is required: the pre-cutover default was a Python tree, and pinning the Go
+manifest to it fails the init container at fetch/build time.
 
 `kubectl rollout undo` alone is not enough for a rollback: the Go rollout also
 rewrote `soar-boot`'s `boot.sh`, so the undone Python container would exec a wait

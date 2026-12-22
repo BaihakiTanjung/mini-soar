@@ -9,8 +9,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 # pin the SHA so a redeploy necessarily pulls a different tarball (the .ref marker
 # compares against this exact string). Bump it after every push.
+# No default on purpose: the old default (70854741cdb7) is a Python tree with no
+# go.mod, and deploying it under the Go manifest fails the init container.
 ARGS = [a for a in sys.argv[1:] if not a.startswith("-")]
-APP_REF = ARGS[0] if ARGS else "70854741cdb7"
+if not ARGS:
+    sys.exit("usage: apply.py [--dry-run] <git-sha>   (an explicit Go ref is required)")
+APP_REF = ARGS[0]
 # --dry-run: server-side validate only (?dryRun=All). Exists so a verification
 # harness never has to hand-roll a payload — a hand-rolled one is how a
 # placeholder body once reached the live CM. Safe by construction.

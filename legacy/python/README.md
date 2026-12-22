@@ -6,9 +6,14 @@ owner's word.
 
 Run it locally from this directory:
 
-    cp ../../.env.example .env      # edit keys
     pip install -r requirements.txt
-    PLAYBOOK_DIR=../../playbooks python -m uvicorn app.main:app --port 8000
+    DATABASE_URL=sqlite:///./local.db PLAYBOOK_DIR=../../playbooks \
+      python -m uvicorn app.main:app --port 8000
+
+`DATABASE_URL` is required: `app/config.py` has no sqlite default (it defaults to the
+old postgres DSN), and `app/main.py` creates tables at import. This is also why the
+root `.env` template is not usable here — export the vars, or pass them inline.
+Keys: `VIRUSTOTAL_API_KEY`, `ABUSEIPDB_API_KEY` (empty ⇒ enrich returns benign).
 
 Tests: `python -m pytest tests/ -q`
 

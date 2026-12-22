@@ -18,9 +18,14 @@ Every executed step and its result is appended to `case.actions_taken`, so a cas
 ## Quick start
 
 ```bash
-cp .env.example .env        # add VIRUSTOTAL_API_KEY / ABUSEIPDB_API_KEY
-go run ./cmd/soar           # or: go build -o soar ./cmd/soar && ./soar
+export DATABASE_URL=sqlite:///./soar.db   # .env.example is the template; nothing reads it
+go run ./cmd/soar                         # or: go build -o soar ./cmd/soar && ./soar
 ```
+
+The binary reads the **process environment only** — there is no dotenv loader, so
+a `.env` file is inert config you keep on disk. Export it (`set -a; . ./.env; set +a`)
+or pass the vars inline. `DATABASE_URL` must point at a sqlite file you own; the
+value the cluster uses (`sqlite:////data/soar.db`) is the PVC path.
 
 API on `http://localhost:8000`. No docs route — the surface is the five endpoints
 below (byte-for-byte the FastAPI responses; `internal/httpapi/testdata/parity.json`
@@ -102,7 +107,8 @@ one week. See `## Deploy` for the exact restore command and why a bare
   migration tool. Swap in a migration when the schema starts changing.
 - Concrete actions (`block_ip`, `disable_user`) are **simulated**; they return a
   result and record it. Wire them to your firewall / IdP before you trust them.
-- `.env` is gitignored. `.env.example` is the template. Never commit real keys.
+- `.env` is gitignored and **not read by the binary** — export the vars, or use
+  `set -a; . ./.env; set +a`. `.env.example` is the template. Never commit real keys.
 
 ## Auth
 
