@@ -1,6 +1,6 @@
 # Mini-SOAR
 
-Minimal Security Orchestration, Automation & Response platform. One FastAPI service, one Postgres, YAML playbooks — no queue, no agent framework.
+Minimal Security Orchestration, Automation & Response platform. One Go service, one SQLite file, YAML playbooks — no queue, no agent framework.
 
 ## What it actually does
 
@@ -19,10 +19,12 @@ Every executed step and its result is appended to `case.actions_taken`, so a cas
 
 ```bash
 cp .env.example .env        # add VIRUSTOTAL_API_KEY / ABUSEIPDB_API_KEY
-docker-compose up --build
+go run ./cmd/soar           # or: go build -o soar ./cmd/soar && ./soar
 ```
 
-API on `http://localhost:8000`, docs on `/docs`.
+API on `http://localhost:8000`. No docs route — the surface is the five endpoints
+below (byte-for-byte the FastAPI responses; `internal/httpapi/testdata/parity.json`
+holds the captured bodies).
 
 ## Endpoints
 
@@ -66,15 +68,40 @@ Values are rendered from the step context only; `eval_condition` runs with `__bu
 ## Tests
 
 ```bash
-python -m pytest tests/ -q
+go test ./...
 ```
 
-Four tests, no network, no Postgres. They blank the API keys before importing the app, so the false branch is exercised deterministically.
+Table-driven, no network, no PVC. `internal/httpapi/testdata/parity.json` holds
+bodies captured from the live FastAPI service; the handler tests assert byte
+equality against them, so "the Go port matches Python" is a test, not a claim.
+Blank `VIRUSTOTAL_API_KEY` / `ABUSEIPDB_API_KEY` to force the false branch.
+
+## Layout
+
+```
+cmd/soar/            main: config, store, engine, HTTP server
+internal/config/     env parsing (same vars as the old pydantic Settings)
+internal/store/      sqlite (modernc, pure Go, CGO off) — case + approval rows
+internal/playbook/   YAML parse, condition eval, step runner
+internal/actions/    enrich_ip / block_ip / disable_user / notify_slack
+internal/httpapi/    router, basic auth, error bodies, parity fixtures
+playbooks/           YAML playbooks (trusted config)
+deploy/              apply.py, build.sh, boot.sh, rollback.py
+legacy/python/       the FastAPI implementation, kept for rollback
+```
+
+## Rollback
+
+`legacy/python/` is the Python tree, moved there intact at cutover and kept for
+one week. See `## Deploy` for the exact restore command and why a bare
+`kubectl rollout undo` is not enough.
 
 ## Notes
 
-- `Base.metadata.create_all()` runs at import rather than in a FastAPI startup hook — a startup hook does not fire for `TestClient(app)` unless you use it as a context manager. Swap in Alembic when the schema starts changing.
-- Concrete actions (`block_ip`, `disable_user`) are **simulated**; they return a result and record it. Wire them to your firewall / IdP before you trust them.
+- The store opens the sqlite file and creates the schema at boot; there is no
+  migration tool. Swap in a migration when the schema starts changing.
+- Concrete actions (`block_ip`, `disable_user`) are **simulated**; they return a
+  result and record it. Wire them to your firewall / IdP before you trust them.
 - `.env` is gitignored. `.env.example` is the template. Never commit real keys.
 
 ## Auth

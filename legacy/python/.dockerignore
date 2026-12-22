@@ -6,4 +6,3 @@ __pycache__
 *.db
 test.db
 .venv
-tests
