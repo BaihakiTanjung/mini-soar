@@ -200,7 +200,7 @@ func (e *Engine) Decide(approvalID int64, approve bool) (found bool, err error) 
 	if approve {
 		result, resultErr := e.exec(ap.Action, params)
 		entry["result"] = result
-		failed = resultErr != nil
+		failed = resultErr != nil || errored(result)
 	}
 	entries = append(entries, entry)
 	if err := e.persist(ap.CaseID, entries); err != nil {
@@ -354,10 +354,19 @@ func (e *Engine) runStep(step Step, ctx map[string]any, caseID string, entries *
 		"params": params,
 		"result": result,
 	})
-	if resultErr != nil {
+	if resultErr != nil || errored(result) {
 		return false, true, nil
 	}
 	return false, false, nil
+}
+
+// errored reports whether an action result carries an "error" key. The Python
+// engine tests `"error" in result` (app/playbook_engine.py:89), so an action that
+// signals failure in the map while returning a nil Go error — enrich_ip with no
+// src_ip does exactly that — must still fail the step.
+func errored(r map[string]any) bool {
+	_, ok := r["error"]
+	return ok
 }
 
 // exec runs an action. An unknown action is an error result, not a panic.

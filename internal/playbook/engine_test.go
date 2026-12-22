@@ -39,6 +39,11 @@ func newEngine(t *testing.T, playbooks ...*Playbook) *Engine {
 			"boom": func(p map[string]any) (map[string]any, error) {
 				return nil, errAction
 			},
+			// soft_fail reports failure in the result map with a nil Go error,
+			// exactly like enrich_ip does for an empty ip (app/actions/enrich.py).
+			"soft_fail": func(p map[string]any) (map[string]any, error) {
+				return map[string]any{"error": "no ip"}, nil
+			},
 		},
 	}
 	return e
@@ -302,6 +307,66 @@ func TestFailedActionSetsFailed(t *testing.T) {
 	}
 	if _, ok := entries[0]["result"].(map[string]any)["error"]; !ok {
 		t.Errorf("result = %v want an error key", entries[0]["result"])
+	}
+}
+
+// An action that reports failure in its result map ({"error": ...}, nil error)
+// must fail the case too — the Python engine tests `"error" in result`. This is
+// the shipped reachable path: src_ip null -> enrich_ip -> {"error": "no ip"}.
+func TestResultErrorKeySetsFailed(t *testing.T) {
+	pb := &Playbook{
+		Name:    "soft",
+		Trigger: map[string]any{"type": "soft"},
+		Steps: []Step{
+			{ID: "f", Action: "soft_fail"},
+			{ID: "after", Action: "close_case", Params: map[string]any{"reason": "must not run"}},
+		},
+	}
+	e := newEngine(t, pb)
+	alert := map[string]any{"type": "soft"}
+	id := seededCase(t, e, alert)
+	if _, err := e.Start(alert, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	c, _ := e.Store.GetCase(id)
+	if c.Status != "failed" {
+		t.Fatalf("status = %q want failed (never silently closed)", c.Status)
+	}
+	if got := names(actionsOf(t, e, id)); !equalStrings(got, []string{"soft_fail"}) {
+		t.Fatalf("actions = %v want only the failing step", got)
+	}
+}
+
+// Same defect on the approval path: an approved action returning
+// {"error": ...} with a nil Go error fails the case and must not resume.
+func TestDecideResultErrorKeySetsFailed(t *testing.T) {
+	pb := &Playbook{
+		Name:    "soft_gate",
+		Trigger: map[string]any{"type": "soft_gate"},
+		Steps: []Step{
+			{ID: "g", Action: "soft_fail", RequiresApproval: true},
+			{ID: "after", Action: "close_case", Params: map[string]any{"reason": "must not run"}},
+		},
+	}
+	e := newEngine(t, pb)
+	alert := map[string]any{"type": "soft_gate"}
+	id := seededCase(t, e, alert)
+	if _, err := e.Start(alert, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pend, _ := e.Store.ListPendingApprovals()
+	if len(pend) != 1 {
+		t.Fatalf("pending = %d want 1", len(pend))
+	}
+	if _, err := e.Decide(pend[0].ID, true); err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	c, _ := e.Store.GetCase(id)
+	if c.Status != "failed" {
+		t.Fatalf("status = %q want failed", c.Status)
+	}
+	if got := names(actionsOf(t, e, id)); !equalStrings(got, []string{"soft_fail"}) {
+		t.Fatalf("actions = %v want no resume after the failed gate", got)
 	}
 }
 
