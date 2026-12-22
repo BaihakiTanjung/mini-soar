@@ -3,6 +3,9 @@ sys.path.insert(0, "/workspace/rag-kb")
 import k
 
 NS = "hermes"
+# pin the SHA so a redeploy necessarily pulls a different tarball (the .ref marker
+# compares against this exact string). Bump it after every push.
+APP_REF = sys.argv[1] if len(sys.argv) > 1 else "70854741cdb7"
 
 env = {}
 for line in open("/workspace/mini-soar/.env"):
@@ -47,7 +50,8 @@ dep = {
             {"name": "SOAR_AUTH_PASSWORD", "value": SOAR_PW},
             {"name": "VIRUSTOTAL_API_KEY", "value": env.get("VIRUSTOTAL_API_KEY", "")},
             {"name": "ABUSEIPDB_API_KEY", "value": env.get("ABUSEIPDB_API_KEY", "")},
-            {"name": "TARBALL_URL", "value": "https://github.com/BaihakiTanjung/mini-soar/archive/refs/heads/master.tar.gz"},
+            {"name": "TARBALL_URL", "value": f"https://github.com/BaihakiTanjung/mini-soar/archive/{APP_REF}.tar.gz"},
+            {"name": "APP_REF", "value": APP_REF},
           ],
           "ports": [{"name": "http", "containerPort": 8000}],
           "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8000}, "initialDelaySeconds": 10, "periodSeconds": 10, "failureThreshold": 30},
