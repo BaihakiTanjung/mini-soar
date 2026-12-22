@@ -2,7 +2,7 @@
 
 Usage: python3 deploy/apply.py <image-digest>
   docker/unshare are blocked in this pod, so images are built by a kaniko pod
-  (see deploy/build.sh) and pinned here by digest for reproducible rollouts.
+  (see deploy/build.py) and pinned here by digest for reproducible rollouts.
 
 Credentials: hermes-admin SA has no secrets:create, so the API keys live in
 ConfigMap soar-env (owner-approved plaintext pod-spec risk) and are injected via
@@ -18,16 +18,18 @@ if not DIGEST.startswith("sha256:"):
     sys.exit("usage: apply.py sha256:<digest>  (build with deploy/build.sh)")
 IMAGE = f"ghcr.io/baihakitanjung/mini-soar@{DIGEST}"
 
-# stable password so a redeploy does not lock the owner out
-PW_FILE = "/workspace/mini-soar/deploy/.soar_password"
-if os.path.exists(PW_FILE):
-    SOAR_PW = open(PW_FILE).read().strip()
-else:
-    import secrets
-    SOAR_PW = secrets.token_urlsafe(18)
-    with open(PW_FILE, "w") as fh:
-        fh.write(SOAR_PW)
-    os.chmod(PW_FILE, 0o600)
+# API keys + auth: read .env once. Merge-patch only (a full PUT would wipe the CM data map).
+env = {}
+for line in open("/workspace/mini-soar/.env"):
+    line = line.strip()
+    if line and not line.startswith("#") and "=" in line:
+        kk, _, v = line.partition("=")
+        env[kk] = v
+
+# Auth is OPT-IN: owner accepted an open demo API for this card, so an empty
+# SOAR_AUTH_PASSWORD disables the Basic middleware. Set it in .env before ever
+# exposing this outside the demo. (Real SSO belongs in an ingress forwardAuth.)
+SOAR_PW = env.get("SOAR_AUTH_PASSWORD", "")
 
 pvc = {"apiVersion": "v1", "kind": "PersistentVolumeClaim",
        "metadata": {"name": "soar-data", "namespace": NS},
@@ -38,13 +40,6 @@ if k.req("GET", f"/api/v1/namespaces/{NS}/persistentvolumeclaims/soar-data")[0] 
 else:
     print("pvc exists")
 
-# API keys: merge-patch only (a full PUT would wipe the data map)
-env = {}
-for line in open("/workspace/mini-soar/.env"):
-    line = line.strip()
-    if line and not line.startswith("#") and "=" in line:
-        kk, _, v = line.partition("=")
-        env[kk] = v
 cm = {"apiVersion": "v1", "kind": "ConfigMap",
       "metadata": {"name": "soar-env", "namespace": NS, "labels": {"app": "soar"}},
       "data": {kk: env[kk] for kk in ("VIRUSTOTAL_API_KEY", "ABUSEIPDB_API_KEY") if kk in env}}

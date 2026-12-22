@@ -11,13 +11,16 @@ import k
 BASE = "https://soar.baihakialbiruni.dev"
 st, d = k.req("GET", "/apis/apps/v1/namespaces/hermes/deployments/soar")
 env = {e["name"]: e.get("value") for e in d["spec"]["template"]["spec"]["containers"][0]["env"]}
-AUTH = base64.b64encode(f"{env['SOAR_AUTH_USER']}:{env['SOAR_AUTH_PASSWORD']}".encode()).decode()
+AUTH = ""
+if env.get("SOAR_AUTH_PASSWORD"):
+    AUTH = base64.b64encode(f"{env['SOAR_AUTH_USER']}:{env['SOAR_AUTH_PASSWORD']}".encode()).decode()
 
 
 def call(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method)
-    req.add_header("Authorization", "Basic " + AUTH)
+    if AUTH:
+        req.add_header("Authorization", "Basic " + AUTH)
     req.add_header("Content-Type", "application/json")
     req.add_header("User-Agent", "curl/8.5.0")  # CF 1010 blocks python-urllib UA
     try:

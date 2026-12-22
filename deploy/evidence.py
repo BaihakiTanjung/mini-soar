@@ -36,11 +36,15 @@ print("tls subject:", dict(x[0] for x in cert["subject"]))
 print("tls expires:", cert["notAfter"])
 
 # api
-AUTH = base64.b64encode(f"{c['env'][2]['value']}:{c['env'][3]['value']}".encode()).decode()
+AUTH = ""
+for e in c["env"]:
+    if e["name"] == "SOAR_AUTH_PASSWORD" and e.get("value"):
+        AUTH = base64.b64encode(
+            f"{c['env'][2]['value']}:{e['value']}".encode()).decode()
 for path in ("/healthz", "/cases"):
     req = urllib.request.Request("https://soar.baihakialbiruni.dev" + path)
     req.add_header("User-Agent", "curl/8.5.0")
-    if path != "/healthz":
+    if AUTH:
         req.add_header("Authorization", "Basic " + AUTH)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
