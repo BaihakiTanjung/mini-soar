@@ -11,9 +11,11 @@ Run it locally from this directory:
       python -m uvicorn app.main:app --port 8000
 
 `DATABASE_URL` is required: `app/config.py` has no sqlite default (it defaults to the
-old postgres DSN), and `app/main.py` creates tables at import. This is also why the
-root `.env` template is not usable here — export the vars, or pass them inline.
-Keys: `VIRUSTOTAL_API_KEY`, `ABUSEIPDB_API_KEY` (empty ⇒ enrich returns benign).
+old postgres DSN), and `app/main.py` creates tables at import. The root `.env`
+template happens to work here **only** because its `DATABASE_URL` is already a
+relative sqlite path — but its `PLAYBOOK_DIR=./playbooks` resolves to nothing from
+this directory, so pass `PLAYBOOK_DIR` inline (or export it) or you run with zero
+playbooks. Keys: `VIRUSTOTAL_API_KEY`, `ABUSEIPDB_API_KEY` (empty ⇒ enrich benign).
 
 Tests: `python -m pytest tests/ -q`
 
